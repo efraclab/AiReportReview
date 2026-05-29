@@ -12,6 +12,7 @@ import {
   Clock,
   Trash2,
   ArrowRight,
+  ArrowLeft,
   History,
   File as FileIcon,
 } from "lucide-react";
@@ -26,6 +27,7 @@ import {
 interface Props {
   onPreview: (files: UploadedFile[]) => void;
   onOpenStoredReview: (id: string) => void;
+  onBack?: () => void;
 }
 
 const MAX_FILES = 5;
@@ -60,7 +62,7 @@ const FEATURES = [
   { icon: Sparkles, label: "AI-Powered", desc: "Claude analyses every parameter" },
 ];
 
-export default function UploadPage({ onPreview, onOpenStoredReview }: Props) {
+export default function UploadPage({ onPreview, onOpenStoredReview, onBack }: Props) {
   const [files, setFiles] = useState<UploadedFile[]>([]);
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -133,12 +135,24 @@ export default function UploadPage({ onPreview, onOpenStoredReview }: Props) {
       {/* Nav */}
       <nav className="fixed top-0 inset-x-0 z-30 border-b border-slate-100 bg-white/80 backdrop-blur-xl">
         <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center">
-              <FileText size={15} className="text-white" />
+          <div className="flex items-center gap-4">
+            {onBack && (
+              <button
+                onClick={onBack}
+                className="flex items-center gap-1.5 text-slate-500 hover:text-slate-900 transition-colors text-sm font-medium"
+              >
+                <ArrowLeft size={15} />
+                Dashboard
+              </button>
+            )}
+            {onBack && <div className="h-5 w-px bg-slate-200" />}
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center">
+                <FileText size={15} className="text-white" />
+              </div>
+              <span className="font-bold text-slate-900 text-lg tracking-tight">LIMS Review</span>
+              <span className="text-[11px] font-semibold bg-blue-50 text-blue-600 border border-blue-100 px-2 py-0.5 rounded-full">AI</span>
             </div>
-            <span className="font-bold text-slate-900 text-lg tracking-tight">LIMS Review</span>
-            <span className="text-[11px] font-semibold bg-blue-50 text-blue-600 border border-blue-100 px-2 py-0.5 rounded-full">AI</span>
           </div>
           <div className="flex items-center gap-1.5 text-sm text-slate-400">
             <div className="w-1.5 h-1.5 rounded-full bg-slate-400 animate-pulse" />

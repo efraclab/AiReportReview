@@ -256,9 +256,21 @@ function buildDocSection(
       ].filter(Boolean).join("\n")
     : "";
 
+  // Group issues by headCode; preserve insertion order; ungrouped go under "General"
+  const headGroups = new Map<string, typeof doc.issues>();
+  for (const issue of doc.issues) {
+    const head = issue.headCode?.trim() || "General";
+    if (!headGroups.has(head)) headGroups.set(head, []);
+    headGroups.get(head)!.push(issue);
+  }
+
+  // Global counter so finding numbers remain sequential across all groups
+  let globalFIdx = 0;
+
   // Each finding is its own bordered card — never wrapped in a shared container
-  const findingCards = doc.issues.map((issue, fIdx) => {
-    const findingNum = `${subNum}.${fIdx + 1}`;
+  const buildCard = (issue: typeof doc.issues[number]) => {
+    const findingNum = `${subNum}.${globalFIdx + 1}`;
+    globalFIdx++;
     const sevClass   = SEVERITY_CLASS[issue.severity];
     const sevLabel   = SEVERITY_LABEL[issue.severity];
 
@@ -278,11 +290,28 @@ function buildDocSection(
         ${issue.description ? `<div class="fr-detail">${escapeHtml(issue.description)}</div>` : ""}
         ${issue.suggestion ? `<div class="fr-action-line"><b>What to do:</b> ${escapeHtml(issue.suggestion)}</div>` : ""}
       </div>`;
-  }).join("");
+  };
 
   const findingsBody = doc.issues.length === 0
     ? `<p class="empty">No findings were recorded for this document.</p>`
-    : findingCards;
+    : Array.from(headGroups.entries()).map(([head, issues]) => {
+        const headErrs  = issues.filter((i) => i.severity === "error").length;
+        const headWarns = issues.filter((i) => i.severity === "warning").length;
+        const headSugs  = issues.filter((i) => i.severity === "suggestion").length;
+        const chips = [
+          headErrs  ? `<span class="eh-chip eh-chip-block">${headErrs}&thinsp;Block</span>`  : "",
+          headWarns ? `<span class="eh-chip eh-chip-warn">${headWarns}&thinsp;Warn</span>`   : "",
+          headSugs  ? `<span class="eh-chip eh-chip-info">${headSugs}&thinsp;Info</span>`    : "",
+        ].filter(Boolean).join("");
+        return `
+        <div class="eval-head-section">
+          <div class="eval-head-title">
+            <span class="eh-name">${escapeHtml(head)}</span>
+            <span class="eh-chips">${chips}</span>
+          </div>
+          ${issues.map(buildCard).join("")}
+        </div>`;
+      }).join("");
 
   const badgeClass = errs > 0 ? "fh-badge-reject" : warns > 0 ? "fh-badge-warn" : "fh-badge-pass";
   const badgeText  = errs > 0
@@ -566,15 +595,45 @@ const CSS = `
     display: flex; justify-content: space-between; align-items: center;
     padding: 6px 11px;
     background: #f5f5f5;
-    border: 0.5px solid #d0d0d0; border-radius: 3px 3px 0 0;
-    border-bottom: none;
-    margin-bottom: 0;
+    border: 0.5px solid #d0d0d0; border-radius: 2px 2px 2px 2px;
   }
   .fh-label { font-size: 10.5px; font-weight: 700; color: #1a1a1a; }
   .fh-badge { font-size: 8.5px; letter-spacing: 0.07em; text-transform: uppercase; font-weight: 700; }
   .fh-badge-reject { color: #8B1A1A; }
   .fh-badge-warn   { color: #7A4B0A; }
   .fh-badge-pass   { color: #1E4009; }
+
+  /* ── Evaluation head grouping ── */
+  .eval-head-section {
+    margin-top: 14px;
+  }
+  .eval-head-title {
+    display: flex; align-items: center; gap: 8px;
+    padding: 5px 11px;
+    background: #f0f0f0;
+    border: 0.5px solid #c0c0c0; border-radius: 3px 3px 3px 3px;
+    page-break-after: avoid;
+    break-after: avoid;
+  }
+  .eh-name {
+    font-size: 9.5px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: 0.1em; color: #1a1a1a; flex: 1;
+  }
+  .eh-chips { display: flex; gap: 5px; flex-shrink: 0; }
+  .eh-chip {
+    font-size: 7.5px; font-weight: 700; letter-spacing: 0.06em;
+    padding: 1px 6px; border-radius: 2px;
+  }
+  .eh-chip-block { background: #A32D2D; color: #fff; }
+  .eh-chip-warn  { background: #BA7517; color: #fff; }
+  .eh-chip-info  { background: #185FA5; color: #fff; }
+
+  /* first card inside a group connects flush to the heading bar */
+  .eval-head-section .finding-card:first-of-type {
+    border-radius: 0 0 3px 3px;
+    border-top: none;
+    margin-top: 0;
+  }
 
   /* ── Individual finding card — each is its own bordered box ── */
   .finding-card {
@@ -585,12 +644,6 @@ const CSS = `
     page-break-inside: avoid;
     break-inside: avoid;
   }
-  .finding-card:first-child {
-    border-radius: 0 0 3px 3px;
-    border-top: 0.5px solid #d0d0d0;
-    margin-top: 0;
-  }
-
   .fr-top {
     display: flex; gap: 7px; align-items: center;
     font-size: 8.5px; margin-bottom: 4px;
@@ -735,7 +788,7 @@ export function exportReviewToPdf(result: ReviewResult, meta: ExportMeta): void 
   const overallIssuesPct = Math.max(0, Math.min(100, 100 - effectiveScore));
   // meta.metadata[0] is the primary doc's metadata (ReviewPage passes [docMeta] for single-doc)
   const m0First         = meta.metadata?.[0];
-  const reportRef       = shortRef(meta.correlationId, m0First?.reportNo);
+  const reportRef       = shortRef(meta.correlationId, m0First?.reportNo!);
 
   const orgName = meta.orgName ?? "LIMS Review";
   const orgSub  = meta.orgSub  ?? "AI-Assisted Document Analysis";

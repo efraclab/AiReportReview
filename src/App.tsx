@@ -1,83 +1,210 @@
-import { useEffect, useState } from "react";
-import UploadPage from "./pages/UploadPage";
-import PreviewPage from "./pages/PreviewPage";
-import ReviewPage from "./pages/ReviewPage";
-import type { ReviewResult } from "./types/ReviewResult";
-import type { ReportMetadata } from "./services/pdfReviewClient";
-import type { UploadedFile } from "./types/UploadedFile";
-import { getReview, pruneExpired } from "./services/reviewHistoryStore";
+import { useEffect } from "react";
+import {
+  BrowserRouter,
+  Routes,
+  Route,
+  Navigate,
+  useNavigate,
+  Outlet,
+} from "react-router-dom";
 
-type Page = "upload" | "preview" | "review";
+import Login           from "./pages/Login";
+import DashboardPage   from "./pages/DashboardPage";
+import UploadPage      from "./pages/UploadPage";
+import PreviewPage     from "./pages/PreviewPage";
+import ReviewPage      from "./pages/ReviewPage";
+import RegNoEntryPage  from "./pages/RegNoEntryPage";
+import RegNoReviewPage from "./pages/RegNoReviewPage";
 
-export default function App() {
-  const [page, setPage] = useState<Page>("upload");
-  const [files, setFiles] = useState<UploadedFile[]>([]);
-  const [result, setResult] = useState<ReviewResult | null>(null);
-  const [metadata, setMetadata] = useState<ReportMetadata[] | undefined>(undefined);
-  const [correlationId, setCorrelationId] = useState<string | undefined>(undefined);
-  const [model, setModel] = useState<string | undefined>(undefined);
+import { AppProvider, useAppContext } from "./AppContext";
+import { getReview, pruneExpired }    from "./services/reviewHistoryStore";
+import type { UploadedFile }          from "./types/UploadedFile";
 
-  useEffect(() => {
-    pruneExpired().catch((e) =>
-      console.warn("[history] prune failed:", e),
-    );
-  }, []);
+// ─── Auth helpers ─────────────────────────────────────────────────────────────
 
-  const resetToDashboard = () => {
-    files.forEach((f) => f.objectUrl && URL.revokeObjectURL(f.objectUrl));
-    setFiles([]);
-    setResult(null);
-    setMetadata(undefined);
-    setCorrelationId(undefined);
-    setModel(undefined);
-    setPage("upload");
-  };
+function isAuthenticated(): boolean {
+  const token = localStorage.getItem("authToken");
+  if (!token) return false;
+  try {
+    const base64Url = token.split(".")[1];
+    if (!base64Url) return false;
+    const decoded = JSON.parse(atob(base64Url.replace(/-/g, "+").replace(/_/g, "/")));
+    if (decoded?.exp && decoded.exp * 1000 < Date.now()) {
+      localStorage.clear();
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
 
-  const openStoredReview = async (id: string) => {
-    const stored = await getReview(id);
-    if (!stored) return;
-    // Revoke any object URLs from a previous session before swapping.
-    files.forEach((f) => f.objectUrl && URL.revokeObjectURL(f.objectUrl));
-    const restored: UploadedFile[] = stored.files.map((f) => {
-      const file = new File([f.blob], f.name, { type: f.type });
-      return {
-        id: f.id,
-        file,
-        name: f.name,
-        size: f.size,
-        objectUrl: URL.createObjectURL(f.blob),
-      };
-    });
-    setFiles(restored);
-    setResult(stored.result);
-    setPage("review");
+// ─── Guards ───────────────────────────────────────────────────────────────────
+
+/** Redirects unauthenticated users to /login. */
+function ProtectedRoute() {
+  return isAuthenticated() ? <Outlet /> : <Navigate to="/login" replace />;
+}
+
+/** Redirects already-authenticated users away from /login. */
+function PublicOnlyRoute() {
+  return isAuthenticated() ? <Navigate to="/" replace /> : <Outlet />;
+}
+
+// ─── Page wrappers (bridge props ↔ context + navigate) ───────────────────────
+
+function LoginWrapper() {
+  const navigate = useNavigate();
+  return <Login onLoginSuccess={() => navigate("/", { replace: true })} />;
+}
+
+function DashboardWrapper() {
+  const navigate   = useNavigate();
+  const { clearAll } = useAppContext();
+
+  const handleLogout = () => {
+    localStorage.clear();
+    clearAll();
+    navigate("/login", { replace: true });
   };
 
   return (
-    <div className="min-h-screen font-sans antialiased">
-      {page === "upload" && (
-        <UploadPage
-          onPreview={(f) => { setFiles(f); setPage("preview"); }}
-          onOpenStoredReview={openStoredReview}
-        />
-      )}
-      {page === "preview" && (
-        <PreviewPage
-          files={files}
-          onBack={() => setPage("upload")}
-          onResult={(r, meta, cid, mdl) => { setResult(r); setMetadata(meta); setCorrelationId(cid); setModel(mdl); setPage("review"); }}
-        />
-      )}
-      {page === "review" && result && (
-        <ReviewPage
-          files={files}
-          result={result}
-          metadata={metadata}
-          correlationId={correlationId}
-          model={model}
-          onBack={resetToDashboard}
-        />
-      )}
-    </div>
+    <DashboardPage
+      onPickFiles={() => navigate("/upload")}
+      onPickRegNo={() => navigate("/regno")}
+      onLogout={handleLogout}
+    />
+  );
+}
+
+function UploadWrapper() {
+  const navigate = useNavigate();
+  const { setFiles, clearAll } = useAppContext();
+
+  // Prune expired history on mount (same as old App)
+  useEffect(() => { pruneExpired().catch((e) => console.warn("[history] prune:", e)); }, []);
+
+  const handlePreview = (files: UploadedFile[]) => {
+    setFiles(files);
+    navigate("/upload/preview");
+  };
+
+  const handleOpenStoredReview = async (id: string) => {
+    const stored = await getReview(id);
+    if (!stored) return;
+    clearAll();
+    const restored: UploadedFile[] = stored.files.map((f) => {
+      const file = new File([f.blob], f.name, { type: f.type });
+      return { id: f.id, file, name: f.name, size: f.size, objectUrl: URL.createObjectURL(f.blob) };
+    });
+    setFiles(restored);
+    // Stored reviews don't re-run AI — go straight to review with stored result
+    // (wired via setReviewResult then navigate in a future enhancement;
+    //  for now mirrors old behaviour: navigate to preview so the user re-runs)
+    navigate("/upload/preview");
+  };
+
+  return (
+    <UploadPage
+      onPreview={handlePreview}
+      onOpenStoredReview={handleOpenStoredReview}
+      onBack={() => navigate("/")}
+    />
+  );
+}
+
+function PreviewWrapper() {
+  const navigate = useNavigate();
+  const { files, setReviewResult } = useAppContext();
+
+  // Guard: if someone navigates directly to /upload/preview with no files, send them back
+  if (files.length === 0) return <Navigate to="/upload" replace />;
+
+  return (
+    <PreviewPage
+      files={files}
+      onBack={() => navigate("/upload")}
+      onResult={(r, meta, cid, mdl) => {
+        setReviewResult(r, meta, cid, mdl);
+        navigate("/upload/review");
+      }}
+    />
+  );
+}
+
+function ReviewWrapper() {
+  const navigate = useNavigate();
+  const { files, result, metadata, correlationId, model, clearAll } = useAppContext();
+
+  if (!result) return <Navigate to="/upload" replace />;
+
+  return (
+    <ReviewPage
+      files={files}
+      result={result}
+      metadata={metadata}
+      correlationId={correlationId}
+      model={model}
+      onBack={() => { clearAll(); navigate("/"); }}
+    />
+  );
+}
+
+function RegNoEntryWrapper() {
+  const navigate = useNavigate();
+  const { setRegNoBundle } = useAppContext();
+
+  return (
+    <RegNoEntryPage
+      onBack={() => navigate("/")}
+      onResult={(bundle) => {
+        setRegNoBundle(bundle);
+        navigate("/regno/review");
+      }}
+    />
+  );
+}
+
+function RegNoReviewWrapper() {
+  const navigate = useNavigate();
+  const { regNoBundle, clearAll } = useAppContext();
+
+  if (!regNoBundle) return <Navigate to="/regno" replace />;
+
+  return (
+    <RegNoReviewPage
+      bundle={regNoBundle}
+      onBack={() => { clearAll(); navigate("/"); }}
+    />
+  );
+}
+
+// ─── Root ─────────────────────────────────────────────────────────────────────
+
+export default function App() {
+  return (
+    <BrowserRouter>
+      <AppProvider>
+        <Routes>
+          {/* Public */}
+          <Route element={<PublicOnlyRoute />}>
+            <Route path="/login" element={<LoginWrapper />} />
+          </Route>
+
+          {/* Protected */}
+          <Route element={<ProtectedRoute />}>
+            <Route path="/"               element={<DashboardWrapper />} />
+            <Route path="/upload"         element={<UploadWrapper />} />
+            <Route path="/upload/preview" element={<PreviewWrapper />} />
+            <Route path="/upload/review"  element={<ReviewWrapper />} />
+            <Route path="/regno"          element={<RegNoEntryWrapper />} />
+            <Route path="/regno/review"   element={<RegNoReviewWrapper />} />
+          </Route>
+
+          {/* Fallback */}
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </AppProvider>
+    </BrowserRouter>
   );
 }

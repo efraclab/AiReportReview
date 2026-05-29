@@ -17,7 +17,7 @@ import type { IssueSeverity } from "../types/DocumentReview";
 
 const API_BASE =
   (import.meta.env?.VITE_REVIEW_API_BASE as string | undefined) ??
-  "http://localhost:5165";
+  "http://192.168.137.228:5165";
 
 export type FindingAction = "pending" | "accepted" | "modified" | "rejected";
 
